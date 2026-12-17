@@ -40,7 +40,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          FLOW=cat-tdd-fixed/.cat-system/scripts/cat_flow.py
+          # Never leave a nested Git checkout in the product fingerprint.
+          mv cat-tdd-fixed "$RUNNER_TEMP/cat-tdd-fixed"
+          FLOW="$RUNNER_TEMP/cat-tdd-fixed/.cat-system/scripts/cat_flow.py"
           WORK=Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md
           python "$FLOW" validate --work "$WORK"
           python "$FLOW" conformance --work "$WORK" --kind process-closure
@@ -68,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           ROOT=Lifecycle/Works/.cat-flow
-          FLOW=cat-tdd-fixed/.cat-system/scripts/cat_flow.py
+          FLOW="$RUNNER_TEMP/cat-tdd-fixed/.cat-system/scripts/cat_flow.py"
           WORK=Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md
           python "$FLOW" compile --work "$WORK" --kind tests
           python - <<'PY'
@@ -116,13 +118,13 @@ jobs:
           set -euo pipefail
           WORK=Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md
           ROOT=Lifecycle/Works/.cat-flow
-          CAT=cat-tdd-fixed/.cat-system/scripts
+          CAT="$RUNNER_TEMP/cat-tdd-fixed/.cat-system/scripts"
           SOURCE="$ROOT/generated/A05WclEvidenceGeneratedTest.java"
           for i in 0 1 2 3 4 5 6 7; do
             python "$CAT/cat_flow.py" compile --work "$WORK" --kind tests
             grep -F 'CAPABILITIES NOT VERIFIED' "$SOURCE" >/dev/null
             grep -F "@DisplayName(\"case.s$i\")" "$SOURCE" >/dev/null
-            python "$CAT/cat_flow.py" run --work "$WORK" --id "a05-green-s$i" --execute > "$ROOT/run-s$i.json"
+            python "$CAT/cat_flow.py" run --work "$WORK" --id "a05-green-s$i" --execute | tee "$ROOT/run-s$i.json"
             python - "$ROOT/run-s$i.json" "$i" <<'PY'
           import json,sys
           result=json.load(open(sys.argv[1]))
@@ -155,11 +157,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          FLOW=cat-tdd-fixed/.cat-system/scripts/cat_flow.py
+          FLOW="$RUNNER_TEMP/cat-tdd-fixed/.cat-system/scripts/cat_flow.py"
           WORK=Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md
           ROOT=Lifecycle/Works/.cat-flow
           python "$FLOW" obligations --work "$WORK" > "$ROOT/a05-obligations-result.json"
-          python "$FLOW" conformance --work "$WORK" --kind implementation-conformance > "$ROOT/a05-implementation-verdict.json"
+          python "$FLOW" conformance --work "$WORK" --kind implementation-conformance | tee "$ROOT/a05-implementation-verdict.json"
           python - <<'PY'
           import json
           from pathlib import Path
