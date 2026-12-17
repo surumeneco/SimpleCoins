@@ -1,61 +1,59 @@
 #!/usr/bin/env python3
-"""Run one script-generated CAT A05 JUnit case, preserving actual Gradle XML.
+"""Run the canonical A05 selection, preserving JUnit Platform's real method IDs.
 
-This is a technology test runner, NOT a CAT Gate or observation-capability
-provider. It copies a real JUnit report from the invocation, never creates
-a synthetic testcase or expected output.
+Gradle's display-name XML cannot identify class#method(). Use the matching
+JUnit Platform 1.11.4 console for the pure decision only. The domain/guard
+Gradle build and Paper integration checks remain separate.
 """
-from __future__ import annotations
-
+import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
+CONSOLE_SHA256 = "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc"
+DOMAIN = "co/surumene/simplecoins/domain"
+SOURCE = Path("Lifecycle/Works/.cat-flow/generated/A05WclEvidenceGeneratedTest.java")
 
-def main(args: list[str]) -> int:
-    if len(args) != 2 or not re.fullmatch(r"case\.s[0-7]", args[1]):
-        print("usage: run_cat_a05_junit.py <report.xml> case.s0..case.s7", file=sys.stderr)
-        return 2
-    target = Path(args[0]).resolve()
-    case_id = args[1]
+
+def main(args):
+    if len(args) != 2 or not re.fullmatch(r"case\.s[0-7]|all", args[1]):
+        sys.exit("usage: run_cat_a05_junit.py REPORT.xml case.s0..case.s7|all")
+    report = Path(args[0]).resolve()
     root = Path(__file__).resolve().parents[1]
-    reports = root / "build/test-results/test"
-    pattern = "TEST-co.surumene.simplecoins.domain.generated.GeneratedA05WclEvidenceCase*Test.xml"
-    # Removing old generated test reports prevents stale evidence being reused.
-    for old in reports.glob(pattern):
-        old.unlink()
-    command = [
-        "gradle", "--no-daemon", ":test",
-        "--tests", "co.surumene.simplecoins.domain.generated.GeneratedA05WclEvidenceCase*Test",
-    ]
-    try:
-        outcome = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                 errors="replace", timeout=260, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        print(f"CAT A05 JUnit runner failed to invoke Gradle: {error}", file=sys.stderr)
-        return 3
-    print(outcome.stdout, end="")
-    print(outcome.stderr, end="", file=sys.stderr)
-    files = list(reports.glob(pattern))
-    if len(files) != 1:
-        print(f"Expected exactly one real Gradle CAT JUnit report, got: {files}", file=sys.stderr)
-        return 4
-    try:
-        cases = ET.parse(files[0]).getroot().findall(".//testcase")
-    except ET.ParseError as error:
-        print(f"Malformed real Gradle CAT JUnit report: {error}", file=sys.stderr)
-        return 5
-    if len(cases) != 1 or cases[0].get("name") != case_id:
-        print(f"CAT JUnit actual testcase identity mismatch: expected {case_id}; "
-              f"observed {[x.get('name') for x in cases]}", file=sys.stderr)
-        return 6
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(files[0], target)
-    return outcome.returncode
+    console = Path(os.environ["JUNIT_CONSOLE_JAR"]).resolve(strict=True)
+    if hashlib.sha256(console.read_bytes()).hexdigest() != CONSOLE_SHA256:
+        sys.exit("Unexpected JUnit Platform console digest")
+    source = (root / SOURCE).read_text(encoding="utf-8")
+    selected = [f"case.s{i}" for i in range(8)] if args[1] == "all" else [args[1]]
+    if re.findall(r'@DisplayName\("([^"]+)"\)', source) != selected:
+        sys.exit("Generated selection differs from requested A05 cases")
+    name, = re.findall(r"^final class (GeneratedA05WclEvidenceCase[0-9a-f]{12}Test) ", source, re.M)
+    fqcn = DOMAIN.replace("/", ".") + ".generated." + name
+    with tempfile.TemporaryDirectory(prefix="a05-") as tmp:
+        subprocess.run(["java", "-m", "jdk.compiler/com.sun.tools.javac.Main",
+                        "-proc:none", "-encoding", "UTF-8", "-cp", str(console), "-d", tmp,
+                        f"src/main/java/{DOMAIN}/WclStorageEvidenceDecision.java",
+                        f"src/test/java/{DOMAIN}/A05WclEvidenceDriver.java", str(SOURCE)],
+                       cwd=root, check=True, timeout=90)
+        run = subprocess.run(["java", "-ea", "-jar", str(console), "execute",
+                              "--class-path", tmp, "--select-class", fqcn,
+                              "--include-engine", "junit-jupiter", "--fail-if-no-tests",
+                              "--reports-dir", tmp, "--details=summary", "--disable-banner"],
+                             cwd=root, timeout=150)
+        xml = Path(tmp) / "TEST-junit-jupiter.xml"
+        cases = ET.parse(xml).getroot().findall(".//testcase")
+        actual = sorted((c.get("classname"), c.get("name")) for c in cases)
+        if actual != [(fqcn, f"catCase{i:04d}()") for i in range(1, len(selected) + 1)]:
+            sys.exit("Unexpected, missing or duplicated A05 JUnit test identities")
+        report.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(xml, report)
+        return run.returncode
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:]))
