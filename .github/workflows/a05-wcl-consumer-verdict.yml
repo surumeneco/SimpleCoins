@@ -4,12 +4,28 @@ on:
     branches: [develop]
     paths:
       - 'Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md'
+      - 'docs/cat/confirmed/a05-wcl-consumer-*.md'
+      - 'tools/run_cat_a05_junit.py'
+      - 'src/main/java/co/surumene/simplecoins/domain/WclStorageEvidenceDecision.java'
+      - 'src/test/java/co/surumene/simplecoins/domain/A05WclEvidenceDriver.java'
+      - 'tests/cat/a05-wcl-consumer-junit-binding.json'
+      - '.github/workflows/a05-wcl-consumer-verdict.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'Lifecycle/Works/simplecoins.a05.wcl-consumer-verdict.md'
+      - 'docs/cat/confirmed/a05-wcl-consumer-*.md'
+      - 'tools/run_cat_a05_junit.py'
+      - 'src/main/java/co/surumene/simplecoins/domain/WclStorageEvidenceDecision.java'
+      - 'src/test/java/co/surumene/simplecoins/domain/A05WclEvidenceDriver.java'
       - 'tests/cat/a05-wcl-consumer-junit-binding.json'
       - '.github/workflows/a05-wcl-consumer-verdict.yml'
 permissions:
   contents: read
 jobs:
   model:
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -17,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: surumeneco/CAT-TDD
-          ref: 9ea80ed9878bcd05fc9fe6a65a1b72582801cd2d
+          ref: c048a721fe50f96bb2ab40b114dd3f4abb6f542e
           path: cat-tdd-fixed
           persist-credentials: false
       - name: Validate Confirmed A05 Process Closure and Model Conformance
@@ -79,9 +95,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.2.1"
+      - name: Get pinned JUnit Platform console for class and method XML identities
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/junit-platform-console-standalone-1.11.4.jar"
+          curl --fail --silent --show-error --retry 3 -o "$jar" https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
+          echo "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc  $jar" | sha256sum --check
+          echo "JUNIT_CONSOLE_JAR=$jar" >> "$GITHUB_ENV"
       - name: Complete all eight source-derived JUnit cases with script-owned Queue receipts
         shell: bash
         run: |
@@ -90,20 +110,18 @@ jobs:
           ROOT=Lifecycle/Works/.cat-flow
           CAT=cat-tdd-fixed/.cat-system/scripts
           SOURCE="$ROOT/generated/A05WclEvidenceGeneratedTest.java"
-          TARGET=src/test/java/co/surumene/simplecoins/domain/generated
-          mkdir -p "$TARGET"
           for i in 0 1 2 3 4 5 6 7; do
             python "$CAT/cat_flow.py" compile --work "$WORK" --kind tests
             grep -F 'CAPABILITIES NOT VERIFIED' "$SOURCE" >/dev/null
             grep -F "@DisplayName(\"case.s$i\")" "$SOURCE" >/dev/null
-            cp "$SOURCE" "$TARGET/A05WclEvidenceGeneratedTest.java"
             python "$CAT/cat_flow.py" run --work "$WORK" --id "a05-green-s$i" --execute > "$ROOT/run-s$i.json"
             python - "$ROOT/run-s$i.json" "$i" <<'PY'
           import json,sys
           result=json.load(open(sys.argv[1]))
           assert result['check_id']=='a05-green-s'+sys.argv[2],result
           assert result['verdict']=='passed',result
-          assert result['observed_targets']=={'case.s'+sys.argv[2]:'passed'},result
+          assert result['queue_context']['current_item_id']=='case.s'+sys.argv[2],result
+          assert list(result['observed_targets'].values())==['passed'],result
           print('A05_CAT_SOURCED_JUNIT_GREEN_'+sys.argv[2])
           PY
             python "$CAT/cat_flow.py" queue-state --work "$WORK" \
@@ -119,9 +137,12 @@ jobs:
               assert entry['id']=='case.s'+str(i)
               receipt=json.loads((root/('evidence/a05-green-s'+str(i)+'.json')).read_text())
               assert receipt['schema']=='cat-flow-evidence/v1'
-              assert receipt['verdict']=='passed' and receipt['observed_targets']=={'case.s'+str(i):'passed'}
+              assert receipt['verdict']=='passed' and receipt['queue_context']['current_item_id']==entry['id']
+              assert list(receipt['observed_targets'].values())==['passed']
           print('A05_CONFIRMED_EIGHT_CASE_SCRIPT_OWNED_QUEUE_GREEN_PASSED')
           PY
+          python "$CAT/cat_flow.py" compile --work "$WORK" --kind regression
+          python "$CAT/cat_flow.py" run --work "$WORK" --id a05-regression --execute
       - name: Evaluate implementation obligations and record bounded CAT verdict
         shell: bash
         run: |
@@ -138,10 +159,16 @@ jobs:
           result=json.loads((root/'a05-implementation-verdict.json').read_text())
           assert result.get('gate')=='implementation-conformance',result
           assert result.get('status') in ('passed','inconclusive'),result
+          tce=result['tce_test_evidence']
+          assert tce['selected']==tce['verified']==8 and tce['remaining']==0,tce
+          assert tce['status']==tce['history_status']==tce['regression']['status']=='passed',tce
+          print('A05_TCE_HISTORY_AND_FULL_REGRESSION_PASSED')
           obligations=json.loads((root/'cache/implementation-obligations-evaluated.json').read_text())
           items=obligations.get('items')
           assert isinstance(items,list) and items,obligations
           assert all(item.get('status')!='failed' for item in items),items
+          if result['status']=='inconclusive':
+              print('::warning::A05 PI tests passed. Implementation conformance remains inconclusive.')
           print('A05_IMPLEMENTATION_CONFORMANCE_ACTUAL_STATUS='+result['status'])
           print('A05_OBLIGATIONS_ACTUAL_COUNTS='+str({
               status:sum(x.get('status')==status for x in items)
@@ -168,5 +195,10 @@ jobs:
             Lifecycle/Works/.cat-flow/evidence/a05-green-*.json
             Lifecycle/Works/.cat-flow/reports/a05-green-*.xml
             Lifecycle/Works/.cat-flow/run-s*.json
+            Lifecycle/Works/.cat-flow/evidence/a05-regression.json
+            Lifecycle/Works/.cat-flow/reports/a05-regression.xml
+            Lifecycle/Works/.cat-flow/conformance/process-closure.json
+            Lifecycle/Works/.cat-flow/conformance/model-conformance.json
+            Lifecycle/Works/.cat-flow/generated/A05WclEvidenceGeneratedTest.java
           if-no-files-found: error
           include-hidden-files: true
