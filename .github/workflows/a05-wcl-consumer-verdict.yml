@@ -99,8 +99,16 @@ jobs:
         run: |
           set -euo pipefail
           jar="$RUNNER_TEMP/junit-platform-console-standalone-1.11.4.jar"
-          curl --fail --silent --show-error --retry 3 -o "$jar" https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
-          echo "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc  $jar" | sha256sum --check
+          path=org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar
+          # Either Maven Central endpoint must yield the same pinned bytes.
+          for repo in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+            if curl --fail --silent --show-error --max-time 45 -o "$jar.part" "$repo/$path" &&
+               echo "b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc  $jar.part" | sha256sum --check; then
+              mv "$jar.part" "$jar"
+              break
+            fi
+          done
+          test -s "$jar"
           echo "JUNIT_CONSOLE_JAR=$jar" >> "$GITHUB_ENV"
       - name: Complete all eight source-derived JUnit cases with script-owned Queue receipts
         shell: bash
